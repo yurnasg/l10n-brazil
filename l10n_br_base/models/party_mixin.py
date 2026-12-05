@@ -153,9 +153,7 @@ class PartyMixin(models.AbstractModel):
             else:
                 record.cnpj_cpf_stripped = False
 
-    # Not depending on country_id: choosing the state in the form of a new record
-    # changes the country and would erase the CNPJ typed before it.
-    @api.depends("vat")
+    @api.depends("vat", "country_id")
     def _compute_vat_formatted_cnpj(self):
         for record in self:
             vat_formatted_cnpj = False
@@ -164,13 +162,22 @@ class PartyMixin(models.AbstractModel):
             record.vat_formatted_cnpj = vat_formatted_cnpj
 
     def _inverse_vat_formatted_cnpj(self):
-        """Write user edits of the formatted CNPJ/CPF back to vat, unformatted."""
-        for record in self:
-            record.vat = (
-                misc.punctuation_rm(record.vat_formatted_cnpj)
-                if record.vat_formatted_cnpj
-                else False
-            )
+        # Only Brazilian records show this field. For the others it is
+        # computed empty (e.g. right after the country changed) and must not
+        # clear their vat.
+        for record in self.filtered(lambda rec: rec.country_id.code == "BR"):
+            # write() stores the Brazilian VAT unformatted
+            record.vat = record.vat_formatted_cnpj
+
+    @api.onchange("vat_formatted_cnpj")
+    def _onchange_vat_formatted_cnpj(self):
+        # The form also sends the hidden vat on save, so it must follow the
+        # typed value (the inverse alone runs too late). Same restriction to
+        # Brazilian records as the inverse.
+        if self.country_id.code == "BR" and self.vat_formatted_cnpj != (
+            cnpj_cpf.formata(self.vat or "")
+        ):
+            self.vat = self.vat_formatted_cnpj
 
     @api.depends_context("company")
     def _compute_show_br_vat_format(self):
